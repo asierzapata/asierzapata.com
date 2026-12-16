@@ -72,10 +72,21 @@ This is worse than the textbook lost update, for three reasons.
 
 **We had been fixing it one bug report at a time.** Someone saw the effect, not the cause, and added a hack: a retry here, an atomic operator there, a script to repair the data. The cases nobody noticed stayed.
 
-{/* TBW: one or two more real examples. Asier mentioned we have several, the brief only carries this one. A projected field that drifted would be the best second one. */}
+### The counters that couldn't count
+
+The other classic is the counter. We liked to keep small numbers inside our aggregates: how many items something has, how many times something happened. A command kept each of them up to date, and that command ran as a reaction to an event from another part of the system.
+
+It follows the same three steps. Load the aggregate, add one to the number it has, save. Now picture a busy moment, with ten of those events arriving together. Ten commands load the aggregate and all of them read 41. All of them add one. All of them save 42.
+
+Ten things happened and we counted one. With enough load this wasn't an edge case, it was the normal case, and those numbers were usually plain wrong.
 
 > [!NOTE]
-> **Figure 2, the drift.** The aggregate on the left, a read model built from its events on the right. We replay the race and watch the read model keep a value that the aggregate never had.
+> **Figure 2, the counter.** A row of events arriving at one aggregate, with a slider for how many arrive together. The real count and the stored count start equal and drift apart as we raise it.
+
+{/* TBW: a real (generic) name for what one of those counters counted, to make this less abstract. */}
+
+> [!NOTE]
+> **Figure 3, the drift.** The aggregate on the left, a read model built from its events on the right. We replay the race and watch the read model keep a value that the aggregate never had.
 
 What made us take all this seriously was read models. A projection built on writes that can step on each other inherits their mistakes. To build projections we could trust, every write of an aggregate had to be ordered. Consistency became urgent the day something else needed to depend on it.
 
@@ -88,7 +99,7 @@ There are two families of solutions, and they differ in when they deal with the 
 **Optimistic** concurrency control assumes the conflict won't happen and checks at the end. Nobody waits. Each command remembers which version it loaded, and at save time it asks: is this still the version in the database? If it is, the save goes through. If it isn't, someone else got there first and the save fails.
 
 > [!NOTE]
-> **Figure 3, lock or check.** The same two commands under each strategy, side by side. On the left, one waits behind a lock. On the right, both run and one is turned away at the save.
+> **Figure 4, lock or check.** The same two commands under each strategy, side by side. On the left, one waits behind a lock. On the right, both run and one is turned away at the save.
 
 | | Pessimistic (a lock) | Optimistic (a version) |
 | --- | --- | --- |
@@ -151,14 +162,14 @@ const backoff = (attempt: number) => 5 * 2 ** (attempt - 1) * (0.5 + Math.random
 None of this lives in our commands. It lives in Fabric, our own backend framework, and it's invisible to whoever writes a command. When a repository reads an aggregate, Fabric remembers the version. When the command saves it, Fabric saves over that version. If the version has moved, it throws, and the pipeline runs the command again, up to five times. The command from the beginning of this post didn't change by a single line.
 
 > [!NOTE]
-> **Figure 4, the race again.** Figure 1 with the version turned on. The second save is rejected, the command runs again, sees that the other check has passed, and the file ends "completed".
+> **Figure 5, the race again.** Figure 1 with the version turned on. The second save is rejected, the command runs again, sees that the other check has passed, and the file ends "completed".
 
 ### When the retries run out
 
 If a command loses five times in a row, we stop and return an error. We treat that as a **design smell** more than as a failure. It means the aggregate has too much contention: too many commands want to write to it at the same moment. The fix is not a sixth attempt. It's a different design, usually a smaller aggregate, or accepting that this piece of data wants to be a counter or an append-only log and not an aggregate at all.
 
 > [!NOTE]
-> **Figure 5, contention.** A small simulation with a slider for how many commands per second hit one aggregate. We watch conflicts go from rare, to retried, to exhausted.
+> **Figure 6, contention.** A small simulation with a slider for how many commands per second hit one aggregate. We watch conflicts go from rare, to retried, to exhausted.
 
 ## Commands that can run twice
 
@@ -171,7 +182,7 @@ For everything a command can't do anymore, we added a third kind of action: the 
 If this sounds familiar, it's very close to what [Convex](https://docs.convex.dev/functions) does with queries, mutations and actions. Their mutations are retried on conflicts and must be deterministic, and anything that touches the outside goes in an action. We arrived at the same split from the other side.
 
 > [!NOTE]
-> **Figure 6, three kinds of action.** Command, effect, command as three blocks in a row, with what each one is allowed to touch. Only the commands have the retry loop around them.
+> **Figure 7, three kinds of action.** Command, effect, command as three blocks in a row, with what each one is allowed to touch. Only the commands have the retry loop around them.
 
 ## How it went
 
