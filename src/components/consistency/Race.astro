@@ -1,0 +1,47 @@
+---
+// Figure 1 of the post on consistency boundaries: two commands load, decide and save the same file.
+// The drawing comes from scripts/consistency/race.mjs and the steps from src/lib/consistency/race-steps.ts.
+import { raceMarkup } from '../../lib/consistency/race.js'
+import { steps, readoutOf } from '../../lib/consistency/race-steps'
+import '../../../.agents/skills/anatomy/kit/iso.css'
+import './race.css'
+interface Props { fig?: string }
+const { fig = 'Fig 1' } = Astro.props
+---
+<figure class="iso iso-figure race not-prose" data-theme="light" data-race tabindex="0" role="slider" aria-label="Two commands race on one file. Use the left and right arrow keys to step through." aria-valuemin="1" aria-valuemax={steps.length} aria-valuenow="1">
+	<div class="iso-plate">
+		<div class="iso-plate-corners" aria-hidden="true">
+			<span class="iso-plate-corner" data-corner="fig">{fig}</span>
+			<span class="iso-plate-corner" data-corner="title">Two commands, one file</span>
+			<span class="iso-plate-corner" data-corner="hint">Stored file</span>
+			<span class="iso-plate-corner" data-corner="readout" data-readout>{readoutOf(steps[0].stored)}</span>
+		</div>
+		<Fragment set:html={raceMarkup.replace(/data-peg="(a|b)-(c1|c2|st)"/g, '$& data-empty="true"')} />
+	</div>
+	<div class="race-bar">
+		<div class="race-controls">
+			<button type="button" data-prev aria-label="Previous step"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+			<button type="button" data-play aria-label="Pause" data-playing="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="play" d="M5 3v10l8-5z"/><path class="pause" d="M5 3v10M11 3v10"/></svg></button>
+			<button type="button" data-next aria-label="Next step"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+		</div>
+		<div class="race-dots">{steps.map((step, i) => <button type="button" data-dot data-active={i === 0 ? 'true' : 'false'} aria-label={`Step ${i + 1}: ${step.title}`} />)}</div>
+		<span class="race-count" data-step-count>{`1 / ${steps.length}`}</span>
+	</div>
+	<figcaption class="race-caption" aria-live="polite">
+		<strong data-step-title>{steps[0].title}</strong>
+		<span data-step-text>{steps[0].text}</span>
+	</figcaption>
+	<div class="iso-legend">
+		<span class="iso-keys">
+			<span class="iso-key"><i class="race-key" data-key="check" />a check: down is pending, up is passed</span>
+			<span class="iso-key"><i class="race-key" data-key="status" />the status: down is checking, up is completed</span>
+			<span class="iso-key"><i class="race-key" data-key="fresh" />the copy matches the stored file</span>
+			<span class="iso-key"><i class="race-key" data-key="stale" />the copy is out of date</span>
+		</span>
+	</div>
+</figure>
+<script>
+	import { mountRace } from '../../lib/consistency/race-stage'
+	document.addEventListener('astro:page-load', mountRace)
+	mountRace()
+</script>

@@ -9,6 +9,8 @@ tags:
   - DDD
 ---
 
+import Race from '../components/consistency/Race.astro'
+
 {/* DRAFT NOTES
   - Blocks marked "Figure" are placeholders for the visualizations, see the list we agreed on.
   - TBW marks things only Asier can fill in.
@@ -56,8 +58,7 @@ Here is the best story we have. When someone uploads a file, it goes through two
 
 Each result runs the command from before. It loads the file, sees that the other check is still pending, records its own result and saves.
 
-> [!NOTE]
-> **Figure 1, the race.** Two lanes, one per command, with the stored file between them. We step through load, decide, save for both and watch the stored file end with both checks passed and a status of "checking".
+<Race />
 
 Both checks passed, but the file stays in "checking" forever. Nothing will ever move it to "completed", because each command was waiting for the other one.
 
