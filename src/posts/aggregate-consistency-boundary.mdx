@@ -18,13 +18,13 @@ import Race from '../components/consistency/Race.astro'
   - The brief said "no internal names". Edpuzzle and Fabric are named here because that is how Asier told the story. Confirm before publishing.
 */}
 
-At Edpuzzle we model our backend with Domain-Driven Design, coupled with Command Query Responsibility Segregation (DDD and CQRS from now on). We have been doing it for years, and we like it. But a while ago we found out that we had skipped one small detail from the books, and that detail turned out to be the whole point.
+At Edpuzzle we model our backend with Domain-Driven Design and Command Query Responsibility Segregation. I'll call them DDD and CQRS from here on. We have been doing it for years, and we like it. But a while ago we found out that we had skipped one detail from the books, and that detail turned out to be the whole point.
 
-This post is about that detail: what it is, what happens when it's missing, and how we finally added it.
+This post covers what that detail is, what happens when it's missing, and how we added it.
 
 ## How we model our backend
 
-Our domain is modeled with **aggregates**. An aggregate is a group of objects that we treat as one unit: a file with its checks, an assignment with its questions. One of those objects is the root, and everything from the outside goes through it.
+Our domain is modeled with **aggregates**. An aggregate is a group of objects that we treat as one unit, like a file with its checks or an assignment with its questions. One of those objects is the root, and everything from the outside goes through it.
 
 Each aggregate lives in what we call a **module**. A module groups every write and every read of one aggregate, and we model those as **commands** and **queries**. A command changes the aggregate. A query only reads it. For us, both are **actions**, and an action is the smallest piece of behavior our backend has.
 
@@ -43,15 +43,15 @@ async function recordCheckResult({ fileId, check, passed }: Input) {
 }
 ```
 
-Load, decide, save. Keep these three steps in mind, because the whole post is about what can happen between the first one and the last one.
+Load, decide, save. The rest of this post is about what can happen between the first step and the last one.
 
 ## The part of the book we skipped
 
-If we open the red book (Vaughn Vernon's _Implementing Domain-Driven Design_) and go to the chapter on aggregates, the first rule it gives is not about folders or naming. It says that an aggregate is a **consistency boundary**: whatever rules must always be true about that group of objects, they are true every time we save it. And to keep that promise when two people change the same aggregate at the same time, the book asks for at least one thing: **optimistic concurrency control**, a version on the aggregate root that every save checks.
+Vaughn Vernon's _Implementing Domain-Driven Design_, the red book, has a chapter on aggregates. It describes an aggregate as a **consistency boundary**. Whatever rules must always be true about that group of objects are true every time we save it. To keep that promise when two people change the same aggregate at the same time, the book asks for **optimistic concurrency control**, which is a version on the aggregate root that every save checks.
 
-When we started with DDD, we had no idea what that was. We adopted the vocabulary, the folders, the commands and the queries. We didn't give the version a lot of thought, and it didn't look important. Everything worked.
+When we started with DDD, we had no idea what that was. Honestly, we didn't give it much thought either. We adopted the vocabulary, the folders, the commands and the queries, and everything worked.
 
-So we had aggregates, commands that changed them and queries that read them, and nothing that checked that the aggregate a command saved was still the aggregate it had loaded. Our aggregate was a shape for our code, with no guarantee behind it.
+So we had aggregates, commands that changed them and queries that read them. Nothing checked that the aggregate a command saved was still the aggregate it had loaded. Our aggregate was a shape for our code, with no guarantee behind it.
 
 ## Two correct commands, one broken file
 
@@ -68,19 +68,19 @@ Both checks passed, but the file stays in "checking" forever. Nothing will ever 
 
 This is worse than the textbook lost update, for three reasons.
 
-**No field was overwritten.** Our repositories saved only the fields that changed, so the two writes didn't even collide. What broke is the invariant: the file ended in a state that no command wrote and no domain rule allows. Saving only what changed hides the problem. It doesn't solve it.
+**No field was overwritten.** Our repositories saved only the fields that changed, so the two writes didn't even collide. The invariant broke anyway. The file ended in a state that no command wrote and no domain rule allows. Saving only the changed fields hid the problem from us.
 
-**The events inherit the lie.** Each command published its events from its stale copy. Anything listening built on information that was never true. This is where our projected fields come from (values we copy from one aggregate to another so reads are cheap), and it's why we slowly learned not to trust some of them. Sometimes they were out of sync, and sometimes they were plain wrong.
+**The events inherit the lie.** Each command published its events from its stale copy, so anything listening built on information that was never true. Our projected fields are fed this way. They are values we copy from one aggregate to another so reads are cheap, and we slowly learned not to trust some of them. Sometimes they were out of sync, and sometimes they were plain wrong.
 
-**We had been fixing it one bug report at a time.** Someone saw the effect, not the cause, and added a hack: a retry here, an atomic operator there, a script to repair the data. The cases nobody noticed stayed.
+**We had been fixing it one bug report at a time.** Someone would see the effect and patch it where it showed, with a retry here or an atomic operator there. The cases nobody noticed stayed.
 
 ### The counters that couldn't count
 
-The other classic is the counter. We liked to keep small numbers inside our aggregates: how many items something has, how many times something happened. A command kept each of them up to date, and that command ran as a reaction to an event from another part of the system.
+The other classic is the counter. We liked to keep small numbers inside our aggregates, like how many items something has or how many times something happened. A command kept each of them up to date, and that command ran as a reaction to an event from another part of the system.
 
 It follows the same three steps. Load the aggregate, add one to the number it has, save. Now picture a busy moment, with ten of those events arriving together. Ten commands load the aggregate and all of them read 41. All of them add one. All of them save 42.
 
-Ten things happened and we counted one. With enough load this wasn't an edge case, it was the normal case, and those numbers were usually plain wrong.
+Ten things happened and we counted one. Under load this was the normal case, and those numbers were usually wrong.
 
 > [!NOTE]
 > **Figure 2, the counter.** A row of events arriving at one aggregate, with a slider for how many arrive together. The real count and the stored count start equal and drift apart as we raise it.
@@ -98,7 +98,7 @@ There are two families of solutions, and they differ in when they deal with the 
 
 **Pessimistic** concurrency control assumes the conflict will happen and prevents it. Before a command loads the aggregate it takes a lock, and anyone else waits until it finishes.
 
-**Optimistic** concurrency control assumes the conflict won't happen and checks at the end. Nobody waits. Each command remembers which version it loaded, and at save time it asks: is this still the version in the database? If it is, the save goes through. If it isn't, someone else got there first and the save fails.
+**Optimistic** concurrency control assumes the conflict won't happen and checks at the end. Nobody waits. Each command remembers which version it loaded, and at save time it checks whether that is still the version in the database. If it is, the save goes through. If it isn't, someone else got there first and the save fails.
 
 > [!NOTE]
 > **Figure 4, lock or check.** The same two commands under each strategy, side by side. On the left, one waits behind a lock. On the right, both run and one is turned away at the save.
@@ -113,13 +113,13 @@ There are two families of solutions, and they differ in when they deal with the 
 
 Optimistic fits the way DDD asks us to design. Aggregates are meant to be small and commands are meant to be short, so collisions are rare, and paying for a lock on every write to avoid a rare event is the wrong trade. There is also no lock to lose when a process dies, and it works on a plain document database.
 
-We had also been here before. Our workflow engine had a bug where two workers picked up the same work and both appended to the same document, which corrupted it without any error. We fixed that one with a version check too, and we learned there that losing the race is a routine outcome, not an exception.
+We had also been here before. Our workflow engine had a bug where two workers picked up the same work and both appended to the same document, which corrupted it without any error. We fixed that one with a version check too. It taught us that losing the race is routine, and the code has to expect it.
 
 ## How we fixed it
 
 ### A version on every aggregate
 
-Every aggregate root now carries a counter. A save is a compare-and-swap: update the document where the id matches and the version is the one we read, and increment it. If nothing matched, someone else saved first.
+Every aggregate root now carries a counter. A save is a compare-and-swap. We update the document where the id matches and the version is the one we read, and we increment the version. If nothing matched, someone else saved first.
 
 ```ts title="versioned-repository.ts"
 class VersionConflict extends Error {}
@@ -135,11 +135,11 @@ async function save(file: File, versionWeRead: number) {
 }
 ```
 
-Two details mattered a lot in practice. A document with no counter reads as version zero, so we didn't need to backfill anything. And the version covers the whole aggregate: a change to a child raises the version of the root, because the child is part of the aggregate. When an aggregate spans several documents, the save runs in a transaction.
+Two details mattered a lot in practice. A document with no counter reads as version zero, so we didn't need to backfill anything. And the version covers the whole aggregate. A change to a child raises the version of the root, because the child is part of the aggregate. When an aggregate spans several documents, the save runs in a transaction.
 
 ### The command is what we retry
 
-On a conflict we can't just try the save again. The decision behind it was made with data that is no longer true. So we run the whole command again: load, decide, save.
+On a conflict we can't just try the save again, because the decision behind it was made with data that is no longer true. We run the whole command again: load, decide, save.
 
 ```ts title="run-command.ts"
 const MAX_ATTEMPTS = 5
@@ -168,7 +168,7 @@ None of this lives in our commands. It lives in Fabric, our own backend framewor
 
 ### When the retries run out
 
-If a command loses five times in a row, we stop and return an error. We treat that as a **design smell** more than as a failure. It means the aggregate has too much contention: too many commands want to write to it at the same moment. The fix is not a sixth attempt. It's a different design, usually a smaller aggregate, or accepting that this piece of data wants to be a counter or an append-only log and not an aggregate at all.
+If a command loses five times in a row, we stop and return an error. We treat that as a **design smell** more than as a failure. It means the aggregate has too much contention, with too many commands trying to write to it at the same moment. A sixth attempt wouldn't help. The aggregate needs a different design, usually a smaller one. Sometimes the data wants to be a counter or an append-only log, and was never an aggregate.
 
 > [!NOTE]
 > **Figure 6, contention.** A small simulation with a slider for how many commands per second hit one aggregate. We watch conflicts go from rare, to retried, to exhausted.
@@ -179,7 +179,7 @@ There was one more problem. A command that the framework can run again must be s
 
 So a command now has three conditions. It saves once, and its events go out only after that save commits. It does no I/O to the outside world. And it stays short, so the window for a conflict stays small.
 
-For everything a command can't do anymore, we added a third kind of action: the **effect**. Commands write, queries read, and effects can read and talk to the outside, but can never save an aggregate. Work that needs both becomes command, effect, command: mark the email as preparing, send it, mark it as sent.
+For everything a command can't do anymore, we added a third kind of action, the **effect**. Commands write and queries read. Effects can read and talk to the outside, but can never save an aggregate. Work that needs both becomes command, effect, command. To send an email we mark it as preparing, send it, and mark it as sent.
 
 If this sounds familiar, it's very close to what [Convex](https://docs.convex.dev/functions) does with queries, mutations and actions. Their mutations are retried on conflicts and must be deterministic, and anything that touches the outside goes in an action. We arrived at the same split from the other side.
 
@@ -190,16 +190,16 @@ If this sounds familiar, it's very close to what [Convex](https://docs.convex.de
 
 {/* Pending to decide: the migration (finding every writer, shadowing with production traffic, the rollout level between off and on) is not in this draft. It can be a short section here or its own post. */}
 
-Before turning this on for real, we ran it in the shadow of production traffic for a week to see how often our commands actually collide. Under 2% of saves conflicted, and more than 90% of those conflicts came from a single handler. Conflicts are concentrated, so it pays to measure before fearing them.
+Before turning this on, we ran it in the shadow of production traffic for a week to see how often our commands collide. Under 2% of saves conflicted, and more than 90% of those conflicts came from a single handler. Conflicts were concentrated in one place, which is a good reason to measure before fearing them.
 
 In the first two weeks in production we saw fewer than 200 conflicts, and a retry resolved every one of them. No command needed more than four attempts and no user saw an error.
 
-It isn't free. Two saves that touch different fields of the same aggregate now conflict, where before both would have gone through. Aggregates that span several documents pay for a transaction on every save, and we haven't measured that properly yet. And the guarantee stops at one aggregate: a rule that spans two of them still needs a workflow or eventual consistency.
+It isn't free. Two saves that touch different fields of the same aggregate now conflict, where before both would have gone through. Aggregates that span several documents pay for a transaction on every save, and we haven't measured that cost yet. The guarantee also stops at one aggregate. A rule that spans two of them still needs a workflow or eventual consistency.
 
 We are also early. Two modules run this way in production, and the aggregates with the most legacy code writing to them are still ahead of us.
 
 ## What we would tell ourselves years ago
 
-An aggregate without concurrency control is a naming convention. The vocabulary of DDD is the easy part to adopt, and the consistency boundary is the part that pays for the rest. If you have aggregates and commands today, go and look at how your saves work. If nothing checks a version, you have the same bug we had. You just haven't met it yet.
+An aggregate without concurrency control is a naming convention. The vocabulary of DDD is easy to adopt. The consistency boundary takes work, and the rest depends on it. If you have aggregates and commands today, go and look at how your saves work. If nothing checks a version, you probably have the same bug we had.
 
 Thank you so much for reading until the end! If you're fighting with the same thing, reach out, I'd love to hear how you solved it.
